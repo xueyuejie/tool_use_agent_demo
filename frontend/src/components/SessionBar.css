@@ -1,0 +1,71 @@
+.session-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.session-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.session-field label {
+  font-size: 13px;
+  color: #666;
+  white-space: nowrap;
+}
+
+.session-input {
+  width: 220px;
+  padding: 6px 10px;
+  border: 1px solid #d9d9d9;
+  border-radius: 4px;
+  font-size: 13px;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.session-input:focus {
+  border-color: #1677ff;
+}
+
+.stream-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  font-size: 13px;
+  color: #666;
+  white-space: nowrap;
+}
+
+.stream-toggle input {
+  cursor: pointer;
+}
+
+.clear-btn {
+  padding: 6px 14px;
+  background: #fff;
+  color: #ff4d4f;
+  border: 1px solid #ffccc7;
+  border-radius: 4px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.clear-btn:hover {
+  background: #fff2f0;
+}
+
+@media (max-width: 700px) {
+  .session-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .session-input {
+    width: 140px;
+  }
+}

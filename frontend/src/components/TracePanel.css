@@ -1,0 +1,120 @@
+.trace-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #fafafa;
+}
+
+.trace-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid #e0e0e0;
+  background: #fff;
+  flex-shrink: 0;
+}
+
+.trace-header h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.trace-count {
+  font-size: 12px;
+  color: #999;
+}
+
+.trace-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.trace-empty {
+  text-align: center;
+  color: #bbb;
+  font-size: 14px;
+  margin-top: 40%;
+}
+
+.trace-item {
+  background: #fff;
+  border: 1px solid #e8e8e8;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.trace-item.fail {
+  border-color: #ffccc7;
+}
+
+.trace-item-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: #fafafa;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.trace-tool {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1a1a1a;
+}
+
+.trace-badge {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.trace-badge.success {
+  background: #f6ffed;
+  color: #52c41a;
+  border: 1px solid #b7eb8f;
+}
+
+.trace-badge.fail {
+  background: #fff2f0;
+  color: #cf1322;
+  border: 1px solid #ffccc7;
+}
+
+.trace-item-body {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.trace-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.trace-label {
+  font-size: 12px;
+  color: #999;
+}
+
+.trace-code {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 12px;
+  background: #f5f5f5;
+  padding: 6px 8px;
+  border-radius: 4px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: #333;
+}
+
+.trace-code.error {
+  color: #cf1322;
+  background: #fff2f0;
+}

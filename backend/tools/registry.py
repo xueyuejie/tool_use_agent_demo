@@ -5,6 +5,32 @@ try:
 except ImportError:  # pragma: no cover
     BaseTool = None  # type: ignore
 
+def _schema_properties(schema: Any) -> Dict[str, Any]:
+    if schema is None:
+        return {}
+    if hasattr(schema, "model_json_schema"):
+        return schema.model_json_schema().get("properties", {})
+    if hasattr(schema, "schema"):
+        return schema.schema().get("properties", {})
+    return {}
+
+
+def _tool_spec(name: str, tool: Any) -> Dict[str, Any]:
+    if BaseTool is not None and isinstance(tool, BaseTool):
+        return {
+            "name": tool.name or name,
+            "description": tool.description or "",
+            "parameters": _schema_properties(tool.args_schema),
+        }
+    if callable(tool):
+        return {
+            "name": name,
+            "description": (getattr(tool, "__doc__", None) or "").strip(),
+            "parameters": {},
+        }
+    return {"name": name, "description": "", "parameters": {}}
+
+
 class ToolNotFound(Exception):
     pass
 
@@ -31,3 +57,12 @@ class ToolRegistry:
 
     def list_tools(self):
         return sorted(self._tools.keys())
+
+    def describe_tools(self) -> List[Dict[str, Any]]:
+        return [_tool_spec(name, self._tools[name]) for name in self.list_tools()]
+
+    def describe_tool(self, name: str) -> Optional[Dict[str, Any]]:
+        tool = self.get(name)
+        if tool is None:
+            return None
+        return _tool_spec(name, tool)
