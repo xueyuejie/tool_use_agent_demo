@@ -1,40 +1,13 @@
 import json
-import logging
-import logging.handlers
 import os
 import re
 from typing import Any, Dict, List, Optional
 
+from backend.logger import get_llm_logger
 from backend.tools.registry import ToolRegistry
 
-# 配置日志
-logger = logging.getLogger(__name__)
-
-# 创建日志目录
-log_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'logs')
-os.makedirs(log_dir, exist_ok=True)
-
-# 控制台处理器
-console_handler = logging.StreamHandler()
-console_handler.setLevel(logging.INFO)
-console_handler.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
-
-# 文件处理器（使用 RotatingFileHandler，单个文件最大 10MB，保留 5 个备份）
-log_file = os.path.join(log_dir, 'llm_adapter.log')
-file_handler = logging.handlers.RotatingFileHandler(log_file, maxBytes=10*1024*1024, backupCount=5, encoding='utf-8')
-file_handler.setLevel(logging.DEBUG)
-file_handler.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
-
-# 添加处理器到根日志器（与 uvicorn 共存，不清除已有处理器）
-root_logger = logging.getLogger()
-root_logger.setLevel(logging.INFO)
-root_logger.addHandler(console_handler)
-root_logger.addHandler(file_handler)
-
-# 模块级 logger 独立配置，不向上传播（避免重复日志）
-logger.setLevel(logging.DEBUG)
-logger.addHandler(file_handler)
-logger.propagate = False
+# 使用统一日志工具
+logger = get_llm_logger()
 
 # 实现 LLM 适配器接口：
 # - LLMAdapter: 抽象接口，定义,包含 plan/reflect/format_result
@@ -73,6 +46,51 @@ class MockLLMAdapter(LLMAdapter):
     # Very small heuristic-based planner for demo/tests.
     KNOWN_CITIES = {"上海", "北京", "重庆"}
 
+    def _extract_city(self, msg: str) -> Optional[str]:
+        """从消息中提取已知城市名"""
+        for city in self.KNOWN_CITIES:
+            if city in msg:
+                return city
+        return None
+
+    def _detect_calculation(self, msg: str) -> Optional[Dict[str, Any]]:
+        """检测运算模式，返回运算参数。
+        支持：加上/加/plus、减去/减/minus、乘以/multiply、除以/divide
+        """
+        patterns = [
+            # 加上/加/plus + 数字
+            (r"(?:加上|加|plus)\s*(\d+\.?\d*)", "+"),
+            (r"multiply\s+by\s+(\d+\.?\d*)", "*"),
+            (r"乘以\s*(\d+\.?\d*)", "*"),
+            (r"乘以\s*(\d+\.?\d*)", "x"),  # alias
+            (r"(?:减去|减|minus)\s*(\d+\.?\d*)", "-"),
+            (r"(?:除以|除|divide)\s*(\d+\.?\d*)", "/"),
+            (r"加上\s*(\d+\.?\d*)", "+"),
+        ]
+        for pattern, op in patterns:
+            m = re.search(pattern, msg, re.I)
+            if m:
+                return {"op": op, "b": float(m.group(1))}
+        return None
+
+    def _extract_value_from_result(self, last: Any) -> Optional[float]:
+        """从 last_result 中提取数值"""
+        if last is None:
+            return None
+        if isinstance(last, dict):
+            if "temp_c" in last:
+                return float(last["temp_c"])
+            if "result" in last:
+                return float(last["result"])
+            return None
+        if hasattr(last, "temp_c"):
+            return float(last.temp_c)
+        if hasattr(last, "result"):
+            return float(last.result)
+        if isinstance(last, (int, float)):
+            return float(last)
+        return None
+
     def plan(
         self,
         message: str,
@@ -86,59 +104,67 @@ class MockLLMAdapter(LLMAdapter):
         logger.info(f"Memory: {json.dumps(memory, ensure_ascii=False, default=str)}")
         
         msg = message.strip()
-        # Multi-turn arithmetic that refers to last result
-        m = re.search(r"乘以\s*(\d+)", msg) or re.search(r"multiply by\s*(\d+)", msg, re.I)
-        if m:
-            b = float(m.group(1))
-            last = memory.get("last_result")
-            if last is None:
-                result = {"tool": None, "response": "没有可用的数值来进行计算。"}
-                logger.info(f"MOCK LLM RESPONSE: {json.dumps(result, ensure_ascii=False)}")
-                logger.info("=" * 50)
-                return result
-            
-            # 从序列化后的字典或原始对象中提取数值
-            if isinstance(last, dict):
-                if "temp_c" in last:
-                    a = float(last["temp_c"])
-                elif "result" in last:
-                    a = float(last["result"])
+        last = memory.get("last_result")
+        city = self._extract_city(msg)
+        calc = self._detect_calculation(msg)
+        
+        # 判断逻辑：
+        # 关键：如果已有 last_result，说明上一步已经获取了天气或计算结果
+        # 此时应该优先检测是否有下一步的计算需求，而不是重复获取天气
+
+        if last is not None:
+            # 已有上一步结果 → 检查是否需要继续计算
+            if calc:
+                a = self._extract_value_from_result(last)
+                
+                # 检查是否已经完成过这个计算（防止重复计算）
+                if isinstance(last, dict) and "result" in last:
+                    last_op = last.get("op")
+                    last_b = last.get("b")
+                    if last_op == calc["op"] and last_b == calc["b"]:
+                        # 已经完成过相同计算，返回最终结果
+                        result = {"tool": None, "response": f"{last.get('a', '')} {last_op} {last_b} = {last['result']}"}
+                        return result
+                
+                if a is not None:
+                    result = {"tool": "calculate", "args": {"a": a, "op": calc["op"], "b": calc["b"]}}
+                    return result
                 else:
                     result = {"tool": None, "response": "没有可用的数值来进行计算。"}
-                    logger.info(f"MOCK LLM RESPONSE: {json.dumps(result, ensure_ascii=False)}")
-                    logger.info("=" * 50)
                     return result
-            elif hasattr(last, "temp_c"):
-                a = float(getattr(last, "temp_c"))
-            elif hasattr(last, "result"):
-                a = float(getattr(last, "result"))
+            
+            # 没有新的计算需求 → 返回当前结果的文本描述
+            if isinstance(last, dict) and "temp_c" in last:
+                result = {"tool": None, "response": f"{last.get('city', '未知')} 今天 {last['temp_c']}°C"}
+                return result
+            elif isinstance(last, dict) and "result" in last:
+                result = {"tool": None, "response": f"{last.get('a', '')} {last.get('op', '')} {last.get('b', '')} = {last['result']}"}
+                return result
             else:
-                a = float(last)
-            result = {"tool": "calculate", "args": {"a": a, "op": "*", "b": b}}
-            logger.info(f"MOCK LLM RESPONSE: {json.dumps(result, ensure_ascii=False)}")
-            logger.info("=" * 50)
-            return result
-
-        # Weather queries: look for known city names first
-        for city in self.KNOWN_CITIES:
-            if city in msg:
-                result = {"tool": "get_weather", "args": {"city": city}}
-                logger.info(f"MOCK LLM RESPONSE: {json.dumps(result, ensure_ascii=False)}")
-                logger.info("=" * 50)
+                result = {"tool": None, "response": f"当前结果: {last}"}
                 return result
 
-        # If message contains '今天' and some other text, send as city raw so tool can trigger reflection
-        if "今天" in msg:
-            # naive split: use whole message as city candidate
-            result = {"tool": "get_weather", "args": {"city": msg}}
+        # 没有 last_result → 开始多步推理
+        # Case 1: 有城市名 → 先获取天气（即使有计算也先获取温度）
+        if city:
+            result = {"tool": "get_weather", "args": {"city": city}}
             logger.info(f"MOCK LLM RESPONSE: {json.dumps(result, ensure_ascii=False)}")
             logger.info("=" * 50)
             return result
 
-        # Default: return the message as text response
+        # Case 2: 有计算模式但没有 last_result → 提示用户需要先获取数据
+        if calc:
+            result = {"tool": None, "response": "请先提供一个城市名，我需要先获取温度才能进行计算。"}
+ 
+            return result
+
+        # Case 3: 如果消息包含'今天'但未识别出城市 → 尝试作为城市名查询
+        if "今天" in msg:
+            result = {"tool": "get_weather", "args": {"city": msg}}
+            return result
+
+        # Case 4: 无法识别意图
         result = {"tool": None, "response": "抱歉，我不确定如何处理您的请求。"}
-        logger.info(f"MOCK LLM RESPONSE: {json.dumps(result, ensure_ascii=False)}")
-        logger.info("=" * 50)
         return result
 
     def reflect(
@@ -252,8 +278,16 @@ class OpenAIAdapter(LLMAdapter):
             openai_tools = self._build_openai_tools(tools)
             allowed_tools = tools.list_tools() if tools is not None else []
             sys_prompt = (
-                "你是一个工具调用 Agent。根据用户消息与会话记忆，选择合适的工具调用，"
-                "或直接以文本回复。若用户问题不匹配任何工具，请直接给出文本回答，不要调用工具。"
+                "你是一个工具调用 Agent。请遵循以下规则：\n"
+                "1. 每次只调用一个工具，分步执行。\n"
+                "2. 如果需要先获取数据（如温度）再进行计算，必须先调用获取数据的工具，等结果返回后再调用计算工具。\n"
+                "3. 查看会话记忆中的 last_result，它包含上一步的执行结果，可以作为下一步的输入。\n"
+                "4. 如果会话记忆中已有足够数据（如温度值），可以直接进行计算。\n"
+                "5. 如果用户问题不匹配任何工具，或所有步骤已完成，请直接给出文本回答。\n"
+                "示例：用户问'重庆今天的气温加上25等于多少？'\n"
+                "- 第一次调用：get_weather(city='重庆') 获取温度\n"
+                "- 第二次调用：calculate(a=温度值, op='+', b=25) 进行计算\n"
+                "- 第三次：返回最终文本结果"
             )
             user_content = (
                 f"用户消息: {message}\n"
@@ -276,21 +310,20 @@ class OpenAIAdapter(LLMAdapter):
 
             # 打印发送给 LLM 的请求
             logger.info("=" * 50)
-            logger.info("LLM PLAN REQUEST:")
-            logger.info(f"Model: {self.model}")
+            logger.info("LLM 问题")
             logger.info(f"Messages: {json.dumps(messages, ensure_ascii=False, indent=2)}")
-            if openai_tools:
-                logger.info(f"Tools: {json.dumps(openai_tools, ensure_ascii=False, indent=2)}")
+            # if openai_tools:
+            #     logger.info(f"Tools: {json.dumps(openai_tools, ensure_ascii=False, indent=2)}")
             
             resp = client.chat.completions.create(**kwargs)
             
             # 打印 LLM 响应
-            logger.info("LLM PLAN RESPONSE:")
+            logger.info("LLM 响应")
             logger.info(f"Content: {resp.choices[0].message.content}")
             if resp.choices[0].message.tool_calls:
                 for tool_call in resp.choices[0].message.tool_calls:
                     logger.info(f"Tool Call: {tool_call.function.name}")
-                    logger.info(f"Tool Arguments: {tool_call.function.arguments}")
+                    logger.info(f"Tool 参数: {tool_call.function.arguments}")
             logger.info("=" * 50)
             
             msg = resp.choices[0].message

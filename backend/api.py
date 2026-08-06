@@ -6,6 +6,7 @@ from threading import Thread
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -33,6 +34,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# 加载 .env 文件中的环境变量（必须在读取 OPENAI_API_KEY 之前调用）
+load_dotenv()
 
 # 根据环境配置选择真实 OpenAI 还是回退 Mock
 if os.environ.get("OPENAI_API_KEY"):

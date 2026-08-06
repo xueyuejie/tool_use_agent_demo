@@ -96,10 +96,11 @@ class LangChainAgent:
 
         trace = Trace()
         steps = 0
-        mem_snapshot = self.memory.get_store(session_id)
+        final_response = None
 
         while steps < self.max_steps:
             steps += 1
+            mem_snapshot = self.memory.get_store(session_id)
             plan = self.llm.plan(message, mem_snapshot, trace, tools=self.tools)
             if plan.get("tool") is None:
                 return {"response": plan.get("response", ""), "trace": trace}
@@ -145,7 +146,10 @@ class LangChainAgent:
                         result if not isinstance(result, (int, float, str)) else result,
                     )
                     response_text = self.llm.format_result(tool_name, result)
-                    return {"response": response_text, "trace": trace}
+                    # 保存中间结果，继续循环进行多步推理
+                    self.memory.set(session_id, f"step_{steps}_result", result)
+                    final_response = response_text
+                    break  # 跳出 attempt 循环，继续外层 steps 循环
                 except ToolError as te:
                     attempt = Attempt(
                         tool=tool_name,
@@ -197,4 +201,7 @@ class LangChainAgent:
                         progress_callback(attempt)
                     return {"response": f"工具执行出现未预料错误: {e}", "trace": trace}
 
+        # 达到最大步骤限制，返回最后结果
+        if final_response:
+            return {"response": final_response, "trace": trace}
         return {"response": "达到最大步骤限制，停止处理。", "trace": trace}
