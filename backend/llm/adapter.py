@@ -279,12 +279,10 @@ class OpenAIAdapter(LLMAdapter):
             allowed_tools = tools.list_tools() if tools is not None else []
             sys_prompt = (
                 "你是一个工具调用 Agent。请遵循以下规则：\n"
-                "1. 每次只调用一个工具，分步执行。\n"
-                "2. 仔细查看会话记忆：last_result（上一步结果）和 chat_history（对话记录）。\n"
-                "3. 如果用户消息是追问（如'乘以2呢'），必须从 last_result 中提取数值进行计算，不要重复调用已执行过的工具。\n"
-                "4. 如果会话记忆中已有足够数据（如温度值），可以直接进行计算并输出文本答案。\n"
-                "示例（多轮对话）：第一轮'上海今天多少度？' → get_weather返回32°C → 回复'上海今天32°C'\n"
-                "第二轮'乘以2呢？' → last_result中有temp_c=32 → 直接调用calculate(a=32, op='*', b=2) → 回复'64'"
+                "1. 每次只调用一个工具\n"
+                "2. 如果需要多个工具，必须分步执行。\n"
+                "3. 仔细查看会话记忆：last_result（上一步结果）和 chat_history（对话记录）。\n"
+                "4. 如果会话记忆中已有足够数据（如温度值），可以直接调用工具\n"
                 "5. 如果用户问题不匹配任何工具，或所有步骤已完成，请直接给出文本回答。\n"
                 "示例：用户问'重庆今天的气温加上25等于多少？'\n"
                 "- 第一次调用：get_weather(city='重庆') 获取温度\n"
@@ -329,7 +327,7 @@ class OpenAIAdapter(LLMAdapter):
             logger.info("=" * 50)
             
             msg = resp.choices[0].message
-
+            logger.info(f"message：{msg}")
             # 优先解析原生 tool_calls
             tool_calls = getattr(msg, "tool_calls", None)
             if tool_calls:
